@@ -51,6 +51,12 @@ class ForecastRequest(BaseModel):
     force: bool = True
 
 
+class SkipWriteRequest(BaseModel):
+    spelling: str = ""
+    voc_id: str = ""
+    action: str = "add"  # add / remove
+
+
 # ------------------------------------------------------------------ 应用
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -158,6 +164,23 @@ def forecast_post(payload: ForecastRequest) -> JSONResponse:
 @app.get("/api/stats", summary="本地训练统计")
 def stats() -> JSONResponse:
     return ok(db.stats_summary())
+
+
+@app.get("/api/skip-write", summary="免默写词列表")
+def skip_write_list() -> JSONResponse:
+    return ok(list(db.skip_write_map().values()))
+
+
+@app.post("/api/skip-write", summary="标记或取消「免默写」")
+def skip_write(payload: SkipWriteRequest) -> JSONResponse:
+    spelling = (payload.spelling or "").strip().lower()
+    if not spelling:
+        return fail("缺少单词", 400)
+    if payload.action == "remove":
+        removed = db.skip_write_remove(spelling)
+        return ok({"spelling": spelling, "skipped": not removed, "removed": removed})
+    db.skip_write_add(spelling, payload.voc_id)
+    return ok({"spelling": spelling, "skipped": True, "removed": False})
 
 
 # ------------------------------------------------------------------ 静态前端

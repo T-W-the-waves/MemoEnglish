@@ -17,6 +17,9 @@ TZ = timezone(timedelta(hours=8))
 
 _RESP_SCORE = {"FORGET": 5.0, "VAGUE": 4.0, "FAMILIAR": 1.2, "WELL_FAMILIAR": 0.0, "CANCEL_WELL_FAMILIAR": 0.5}
 
+# 需要拼写输出的模式：免默写词在其中被跳过；quiz（辨析闯关）只认不写，保留。
+WRITING_MODES = ("dictation", "sticky", "context")
+
 
 def now_dt() -> datetime:
     return datetime.now(TZ)
@@ -156,6 +159,7 @@ def _pool_raw() -> list[dict]:
 
 def _decorate(items: list[dict]) -> list[dict]:
     err = db.error_map()
+    skip = db.skip_write_set()
     out = []
     for raw in items:
         e = dict(raw)
@@ -179,6 +183,7 @@ def _decorate(items: list[dict]) -> list[dict]:
         )
         e["sticky"] = "STICKING" in tags
         e["wrong_count"] = int(rec.get("wrong_count") or 0)
+        e["skip_write"] = sp in skip
         out.append(e)
     return out
 
@@ -245,6 +250,7 @@ def overview() -> dict:
             "due": sum(1 for e in pool if "due" in (e.get("sources") or [])),
             "sticky": sum(1 for e in pool if e.get("sticky")),
             "weak": sum(1 for e in pool if e.get("weak")),
+            "skip_write": len(db.skip_write_set()),
         },
         "memo": memo_info,
         "ai": {"enabled": bool(ai["enabled"]), "model": ai["model"] if ai["enabled"] else ""},
@@ -548,6 +554,11 @@ def plan(mode: str, size: int = 10) -> dict:
     pool = _decorate(pool_raw)
     if not pool:
         raise RuntimeError("没有可用的词：墨墨账号里没有待复习或顽固词")
+
+    if mode in WRITING_MODES:
+        pool = [e for e in pool if not e.get("skip_write")]
+        if not pool:
+            raise RuntimeError("词池里的词都标记为「免默写」了，去「免默写」页恢复一些，或先在墨墨里学新词")
 
     if mode == "dictation":
         targets = _pick(pool, min(size, 20), rng)

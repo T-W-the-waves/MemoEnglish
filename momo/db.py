@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS write_log (
     ok INTEGER NOT NULL DEFAULT 0,
     message TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS skip_write (
+    spelling TEXT PRIMARY KEY,
+    voc_id TEXT NOT NULL DEFAULT '',
+    added_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_drills_ts ON drills(ts);
 CREATE INDEX IF NOT EXISTS idx_drills_spelling ON drills(spelling);
 """
@@ -188,6 +193,42 @@ def log_write(action: str, payload, ok: bool, message: str) -> None:
             "INSERT INTO write_log(ts, action, payload, ok, message) VALUES(?,?,?,?,?)",
             (time.time(), action, json.dumps(payload, ensure_ascii=False)[:2000], 1 if ok else 0, message[:500]),
         )
+
+
+# ---------------- skip write (免默写) ----------------
+def skip_write_map() -> dict:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT spelling, voc_id, added_at FROM skip_write ORDER BY added_at DESC"
+        ).fetchall()
+    return {r["spelling"]: dict(r) for r in rows}
+
+
+def skip_write_set() -> set:
+    with get_db() as conn:
+        rows = conn.execute("SELECT spelling FROM skip_write").fetchall()
+    return {r["spelling"] for r in rows}
+
+
+def skip_write_add(spelling: str, voc_id: str = "") -> None:
+    spelling = (spelling or "").strip().lower()
+    if not spelling:
+        return
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO skip_write(spelling, voc_id, added_at) VALUES(?,?,?) "
+            "ON CONFLICT(spelling) DO NOTHING",
+            (spelling, voc_id or "", time.time()),
+        )
+
+
+def skip_write_remove(spelling: str) -> bool:
+    spelling = (spelling or "").strip().lower()
+    if not spelling:
+        return False
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM skip_write WHERE spelling = ?", (spelling,))
+    return cur.rowcount > 0
 
 
 # ---------------- stats ----------------

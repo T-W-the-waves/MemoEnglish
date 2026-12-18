@@ -16,7 +16,8 @@ const ICONS = {
   arrowRight: I('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   speaker: I('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
   refresh: I('<path d="M20 11a8 8 0 0 0-14.7-4M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.7 4M20 20v-4h-4"/>'),
-  spark: I('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>')
+  spark: I('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'),
+  skip: I('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>')
 };
 
 /* ---------------- 模式配置 ---------------- */
@@ -173,6 +174,7 @@ function renderSidebar() {
     ['context', '语境工坊', 'book'],
     ['quiz', '辨析闯关', 'quiz'],
     ['sticky', '顽固词攻坚', 'flame'],
+    ['skip', '免默写', 'skip'],
     ['dashboard', '学习数据', 'chart']
   ];
   const el = $('#sidebar');
@@ -183,7 +185,7 @@ function renderSidebar() {
     </div>
     <div class="nav-label">TRAINING</div>
     <nav>
-      ${nav.map(([key, label, icon]) => `<button class="nav-item" data-action="nav" data-view="${key}">${ICONS[icon]}<span>${label}</span>${key === 'sticky' && ov ? `<span class="nav-count">${ov.counts.sticky}</span>` : ''}</button>`).join('')}
+      ${nav.map(([key, label, icon]) => `<button class="nav-item" data-action="nav" data-view="${key}">${ICONS[icon]}<span>${label}</span>${key === 'sticky' && ov ? `<span class="nav-count">${ov.counts.sticky}</span>` : ''}${key === 'skip' && ov ? `<span class="nav-count">${ov.counts.skip_write}</span>` : ''}</button>`).join('')}
     </nav>
     <div class="side-foot">
       <div class="side-status"><i class="dot ${ov && ov.memo.authorized ? '' : 'off'}"></i><span>墨墨 API ${ov && ov.memo.authorized ? '已连接' : '未连接'}</span></div>
@@ -200,6 +202,7 @@ function renderView(view) {
   activateNav();
   const main = $('#main');
   if (view === 'dashboard') main.innerHTML = renderDashboard();
+  else if (view === 'skip') { main.innerHTML = renderSkipPage(); loadSkipList(); }
   else if (MODES[view]) main.innerHTML = renderPrep(view);
   else main.innerHTML = renderHome();
   window.scrollTo({ top: 0 });
@@ -452,6 +455,78 @@ function renderDashboard() {
   </div>`;
 }
 
+/* ---------------- 免默写 ---------------- */
+function renderSkipPage() {
+  return `<div class="page">
+    <div class="page-head">
+      <div>
+        <div class="eyebrow">NO-DICTATION LIST</div>
+        <h1 class="display">免默写词</h1>
+        <p class="sub">这些词不再出现在「默写台 / 语境工坊 / 顽固词攻坚」里，免去不必要的拼写练习；「辨析闯关」的选择题仍会保留，维持「认得」即可。随时可以在这里恢复。</p>
+      </div>
+      <button class="btn btn-ghost" data-action="refresh-skip">${ICONS.refresh} 刷新</button>
+    </div>
+    <div class="card card-pad" id="skip-list"></div>
+    <p class="page-foot">提示：默写时点「免默写」、答对或答错后的反馈里点「免默写 · 不用会写」，或在总结的错词卡上点「免默写」，都能把词加到这里。</p>
+  </div>`;
+}
+
+async function loadSkipList() {
+  const box = $('#skip-list');
+  if (!box) return;
+  box.innerHTML = `<div class="empty">正在读取免默写词…</div>`;
+  try {
+    const list = await api('/api/skip-write');
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">还没有免默写词。在默写中遇到「不用会写」的词，点「免默写」就会收进这里。</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="list">` + list.map(e => `<div class="list-row">
+      <div class="grow"><div class="err-word">${esc(e.spelling)}</div><div class="list-sub">${fmtWhen(e.added_at)} 标记</div></div>
+      <button class="btn btn-soft btn-sm" data-action="restore-skip" data-spelling="${esc(e.spelling)}">${ICONS.refresh} 恢复默写</button>
+    </div>`).join('') + `</div>`;
+  } catch (err) {
+    box.innerHTML = `<div class="empty">读取失败：${esc(err.message)}</div>`;
+  }
+}
+
+async function skipWord(spelling, vocId) {
+  spelling = (spelling || '').trim().toLowerCase();
+  if (!spelling) return;
+  try {
+    await api('/api/skip-write', { method: 'POST', body: { spelling, voc_id: vocId || '', action: 'add' } });
+    toast(`已标记「${spelling}」为免默写，之后不再要求拼写`, 'success');
+    refreshOverview(false);
+  } catch (e) {
+    toast('标记失败：' + e.message, 'error');
+    return;
+  }
+  const run = S.run;
+  if (run && run.kind === 'typing' && !run.ended) {
+    if (run.timer) { clearTimeout(run.timer); run.timer = null; }
+    run.queue = run.queue.filter(i => (i.w.spelling || '').toLowerCase() !== spelling);
+    const st = run.state[spelling] || (run.state[spelling] = { streak: 0, wrong: 0, mastered: false });
+    if (!st.mastered) { st.mastered = true; run.doneWords++; }
+    updateTypingTop();
+    if (run.current && (run.current.w.spelling || '').toLowerCase() === spelling) {
+      run.current = null;
+      nextTyping();
+    }
+  }
+}
+
+async function restoreSkip(spelling) {
+  spelling = (spelling || '').trim().toLowerCase();
+  try {
+    await api('/api/skip-write', { method: 'POST', body: { spelling, action: 'remove' } });
+    toast(`已恢复「${spelling}」的默写`, 'success');
+    refreshOverview(false);
+    loadSkipList();
+  } catch (e) {
+    toast('操作失败：' + e.message, 'error');
+  }
+}
+
 /* ---------------- 数据刷新 ---------------- */
 async function refreshOverview(doRender) {
   try {
@@ -680,6 +755,7 @@ function renderTypingQuestion(item) {
     <div class="hint-row">
       <button class="link-btn" id="btn-hint">提示 ${item.hint}/2</button>
       <button class="link-btn danger" id="btn-giveup">看答案（记为错）</button>
+      <button class="link-btn muted skip-word-btn" data-action="skip-word" data-spelling="${esc(w.spelling)}" data-voc-id="${esc(w.voc_id || '')}">${ICONS.skip} 免默写 · 这词不用会写</button>
       <span class="hint-text" id="hint-text"></span>
     </div>
     <div class="feedback" id="feedback"></div>
@@ -711,18 +787,20 @@ function feedbackHtml(ok, w, opts = {}) {
     ? `<div class="fb-ex">${esc(w.example.en)}<span>${esc(w.example.zh)}</span></div>`
     : (w.cloze ? `<div class="fb-ex">${esc(w.cloze.sentence)}<span>${esc(w.cloze.zh)}</span></div>` : '');
   const trans = esc(w.translation || '').replace(/\n/g, '<br>');
+  const skipBtn = `<button class="link-btn skip-word-btn" data-action="skip-word" data-spelling="${esc(w.spelling)}" data-voc-id="${esc(w.voc_id || '')}">${ICONS.skip} 免默写 · 这词不用会写</button>`;
   if (ok) {
     return `<div class="fb correct">
       <div class="fb-title">正确${opts.streakText ? ' · ' + esc(opts.streakText) : ''}</div>
       <div class="fb-word">${esc(w.spelling)}<span class="fb-phon">${esc(w.phonetic || '')}</span></div>
       <div class="fb-line">${trans}</div>${ex}
+      <div class="fb-actions">${skipBtn}</div>
     </div>`;
   }
   return `<div class="fb wrong">
     <div class="fb-title">${opts.giveup ? '已记为错 · 答案如下' : (opts.transition === 'retry' ? '拼写不对 · 稍后再试一次' : '回答有误')}</div>
     <div class="fb-word">${esc(w.spelling)}<span class="fb-phon">${esc(w.phonetic || '')}</span></div>
     <div class="fb-line">${trans}</div>${ex}
-    <div class="fb-actions"><button class="btn btn-primary btn-sm" id="btn-next">继续 ${ICONS.arrowRight}</button><span class="kbd-hint">按 Enter 继续</span></div>
+    <div class="fb-actions">${skipBtn}<button class="btn btn-primary btn-sm" id="btn-next">继续 ${ICONS.arrowRight}</button><span class="kbd-hint">按 Enter 继续</span></div>
   </div>`;
 }
 
@@ -757,7 +835,7 @@ function submitTyping(giveup) {
     fb.innerHTML = feedbackHtml(true, w, { streakText: run.needed > 1 ? `连续答对 ${st.streak}/${run.needed}` : '' });
     updateTypingTop();
     const delay = st.mastered ? (run.queue.length ? 720 : 260) : 1080;
-    setTimeout(() => { if (S.run === run) nextTyping(); }, delay);
+    run.timer = setTimeout(() => { run.timer = null; if (S.run === run) nextTyping(); }, delay);
   } else {
     st.streak = 0;
     st.wrong++;
@@ -959,7 +1037,8 @@ function showSummary() {
   attempts.forEach(a => { if (!a.correct && !wrongSet.includes(a.spelling)) wrongSet.push(a.spelling); });
   const wrongCards = wrongSet.map(sp => {
     const w = S.lookup[sp] || { spelling: sp, translation: '', translation_short: '', phonetic: '' };
-    return `<div class="wrong-item"><div class="wi-word">${esc(w.spelling)}<span>${esc(w.phonetic || '')}</span></div><div class="wi-trans">${esc(w.translation_short || w.translation || '')}</div></div>`;
+    return `<div class="wrong-item"><div class="wi-word">${esc(w.spelling)}<span>${esc(w.phonetic || '')}</span></div><div class="wi-trans">${esc(w.translation_short || w.translation || '')}</div>
+      <button class="link-btn skip-word-btn" data-action="skip-word" data-spelling="${esc(w.spelling)}" data-voc-id="${esc(w.voc_id || '')}">${ICONS.skip} 免默写 · 这词不用会写</button></div>`;
   }).join('');
   let headline, subline;
   if (totalAtt === 0) { headline = '这组没有作答'; subline = '离开得太早了，下次从第一题开始吧。'; }
@@ -1155,6 +1234,9 @@ document.addEventListener('click', (e) => {
   else if (act === 'again') onAgain();
   else if (act === 'home') onBackHome();
   else if (act === 'refresh-forecast') refreshForecast();
+  else if (act === 'skip-word') skipWord(el.dataset.spelling, el.dataset.vocId);
+  else if (act === 'restore-skip') restoreSkip(el.dataset.spelling);
+  else if (act === 'refresh-skip') loadSkipList();
 });
 
 window.addEventListener('keydown', (e) => {
