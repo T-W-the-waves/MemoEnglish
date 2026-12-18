@@ -1,0 +1,15 @@
+# 本地凭证与运行数据（绝不提交）
+memo.json
+ai.json
+data/momo.db
+data/momo.db-wal
+data/momo.db-shm
+data/_selftest.db*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# IDE
+.idea/workspace.xml

@@ -1,0 +1,5 @@
+# MomoEnglish 默写台依赖（建议在项目解释器中执行：pip install -r requirements.txt）
+fastapi>=0.110
+uvicorn>=0.30
+requests>=2.31
+pydantic>=2.0
